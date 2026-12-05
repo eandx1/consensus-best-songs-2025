@@ -21,16 +21,9 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.11"
-          enable-cache: false
-
-      - name: Cache uv packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ hashFiles('python/uv.lock') }}
-
-      - name: Set up Python
-        run: uv python install 3.11
+          enable-cache: true
+          cache-dependency-glob: "python/uv.lock"
+          prune-cache: true
 
       - name: Install dependencies
         working-directory: python
