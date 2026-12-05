@@ -978,3 +978,64 @@ class TestTieBreaking:
         # All songs with sources should have a finite min_rank
         songs_with_sources = ranked_df[ranked_df["list_count"] > 0]
         assert all(songs_with_sources["min_rank"] < float("inf"))
+
+
+class TestZeroWeightSources:
+    """Tests that setting a source weight to 0 removes its influence completely."""
+
+    def test_zero_weight_excludes_single_source_songs(self, songs_df, sources_config):
+        """Songs appearing only on a 0-weight source are excluded."""
+        modified_sources = {k: dict(v) for k, v in sources_config.items()}
+        modified_sources["FADER"]["weight"] = 0.0
+
+        ranked_df = compute_rankings_with_configs(
+            songs_df, modified_sources, mode="consensus"
+        )
+
+        assert "It's Your Anniversary" not in ranked_df["name"].values
+        assert len(ranked_df) == len(songs_df) - 1
+        assert all(ranked_df["raw_score"] > 0)
+
+    def test_zero_weight_excluded_from_boosts_and_list_count(self, songs_df, sources_config):
+        """Zero-weight sources do not contribute to list_count, cluster boost, or min_rank."""
+        modified_sources = {k: dict(v) for k, v in sources_config.items()}
+        for src_name, cfg in modified_sources.items():
+            if cfg["cluster"] == "Mainstream":
+                cfg["weight"] = 0.0
+
+        ranked_default = compute_rankings_with_configs(
+            songs_df,
+            sources_config,
+            mode="consensus",
+            provocation_boost=0.1,
+        )
+        ranked_muted = compute_rankings_with_configs(
+            songs_df,
+            modified_sources,
+            mode="consensus",
+            provocation_boost=0.1,
+        )
+
+        raye_default = ranked_default[ranked_default["name"] == "WHERE IS MY HUSBAND!"].iloc[0]
+        raye_muted = ranked_muted[ranked_muted["name"] == "WHERE IS MY HUSBAND!"].iloc[0]
+
+        # RAYE has 10 total sources, 4 of which are Mainstream (including Buzzfeed#3)
+        assert raye_default["list_count"] == 10
+        assert raye_muted["list_count"] == 6
+        assert raye_muted["consensus_bonus"] < raye_default["consensus_bonus"]
+        # Mainstream cluster should no longer count toward diversity_bonus (3 qualifying clusters -> 2 clusters)
+        assert math.isclose(raye_default["diversity_bonus"], 1.06, rel_tol=1e-9)
+        assert math.isclose(raye_muted["diversity_bonus"], 1.03, rel_tol=1e-9)
+        # min_rank was Buzzfeed#3; without Mainstream it becomes NPR Top 25 (13.0)
+        assert raye_default["min_rank"] == 3
+        assert raye_muted["min_rank"] == 13.0
+
+    def test_all_zero_weights_returns_empty_dataframe(self, songs_df, sources_config):
+        """Setting every source weight to 0 returns an empty DataFrame cleanly."""
+        modified_sources = {k: {**v, "weight": 0.0} for k, v in sources_config.items()}
+        ranked_df = compute_rankings_with_configs(
+            songs_df, modified_sources, mode="consensus"
+        )
+        assert len(ranked_df) == 0
+        assert "rank" in ranked_df.columns
+        assert "score" in ranked_df.columns
