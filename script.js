@@ -233,6 +233,7 @@ const RankingEngine = {
 
     const rankedSongs = songs.map((song) => {
       let totalScore = 0;
+      let activeSourceCount = 0;
       let ranks = [];
       let clustersSeen = new Set();
       let sourceDetails = [];
@@ -244,6 +245,20 @@ const RankingEngine = {
         const rank = srcEntry.uses_shadow_rank
           ? srcCfg.shadow_rank
           : srcEntry.rank;
+
+        // Filter out disabled (zero-weight) sources completely
+        if (srcCfg.weight <= 0) {
+          sourceDetails.push({
+            name: srcEntry.name,
+            rank,
+            contribution: 0,
+            full_name: srcCfg.full_name || srcEntry.name,
+            filtered: true,
+          });
+          return;
+        }
+
+        activeSourceCount++;
 
         // Filter by rank_cutoff: if rank exceeds limit, mark as filtered
         if (rankCutoff > 0 && rank > rankCutoff) {
@@ -313,21 +328,19 @@ const RankingEngine = {
           p_mul,
           cl_mul,
           listCount: ranks.length,
+          activeSourceCount,
           minRank,
         },
       };
     });
 
-    // Filter songs by min_sources (original list count) and exclude songs with
-    // no qualifying contributions (when rank_cutoff filters out all sources)
+    // Filter songs by min_sources (active non-zero-weight source count, independent of rank_cutoff)
+    // and exclude songs with 0 qualifying contributions (from zero-weight sources or rank_cutoff)
     const eligibleSongs = rankedSongs.filter((song) => {
-      // Apply min_sources filter using original list_count from data
-      // (how many lists the song appears on, independent of rank_cutoff)
-      if (song.list_count < minSources) {
+      if (song.stats.activeSourceCount < minSources) {
         return false;
       }
-      // Exclude songs with 0 qualifying contributions when rank_cutoff is active
-      if (rankCutoff > 0 && song.stats.listCount === 0) {
+      if (song.stats.listCount === 0) {
         return false;
       }
       return true;
@@ -929,6 +942,9 @@ function renderErrorState(title, message) {
 function renderEmptyFilterState() {
   const minSources = STATE.config.ranking.min_sources;
   const rankCutoff = STATE.config.ranking.rank_cutoff;
+  const disabledSources = Object.values(STATE.config.sources).filter(
+    (s) => s.weight <= 0,
+  ).length;
 
   let filterInfo = [];
   if (minSources > 1) {
@@ -936,6 +952,9 @@ function renderEmptyFilterState() {
   }
   if (rankCutoff > 0) {
     filterInfo.push(`Rank Cutoff: ${rankCutoff}`);
+  }
+  if (disabledSources > 0) {
+    filterInfo.push(`Disabled Sources: ${disabledSources}`);
   }
 
   const filterList = filterInfo.length > 0

@@ -55,6 +55,9 @@ def score_song(
     all_cluster_counts = Counter()
 
     for _, config in sources.items():
+        if config["weight"] <= 0:
+            continue
+
         rank_col = "rank" + config["suffix"]
         assert rank_col in row
 
@@ -174,6 +177,15 @@ def compute_rankings_with_configs(
     df["all_best_cluster"] = results[10]
     df["topn_clusters"] = results[11]
     df["all_clusters"] = results[12]
+
+    # Exclude songs with 0 active (positive-weight) sources
+    df = df[df["list_count"] > 0].copy()
+    if len(df) == 0:
+        df["score"] = pd.Series(dtype=float)
+        if "rank" in df.columns:
+            df.drop(columns=["rank"], inplace=True)
+        df.insert(0, "rank", pd.Series(dtype=int))
+        return df.reset_index(drop=True)
 
     # Normalize final score to 0.0 - 1.0
     df["score"] = df["raw_score"] / df["raw_score"].max()
