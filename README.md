@@ -214,12 +214,21 @@ The site defaults to Consensus mode, but you can choose to use a power law decay
 
 <img src="./images/rank_divergence_dumbbell.svg" width="100%" alt="Rank Divergence for Top 100">
 
-##### Ranking Mode Stability
+##### Parameter Calibration & Mode Stability
 
-<img src="./images/model_sensitivity_analysis.svg" width="100%" alt="Ranking Mode Stability">
+To evaluate the default decay constants (`K = 20` and `P = 0.55`) without circularly comparing against a pre-selected baseline, [`parameter_sensitivity.py`](python/notebooks/parameter_sensitivity.py) runs **300 Monte Carlo split-half trials**—randomly dividing the 28 publications into two disjoint halves of 14 and measuring out-of-sample agreement (`Top-10 Overlap` and `Rank-Biased Overlap @ 25`), alongside local parameter plateaus and single-list outlier guardrails:
 
-- **Consensus Stability**: The model reaches peak stability around K=25, where the Top 10 remains 100% consistent across a wide range of decay settings. (The current default is K=20 for this mode right now)
-- **Conviction Intensity**: The default P=0.55 is the peak of the stability curve. It provides enough "intensity" to highlight passion picks without making the model so volatile that individual outliers dominate
+<img src="./images/consensus_k_sensitivity.svg" width="100%" alt="Consensus Mode K Sensitivity and Split-Half Reliability">
+
+- **Consensus Smoothing (`K = 20`)**:
+  - **Inverted-U Out-of-Sample Reliability**: Split-half agreement peaks across `K = 15–30` (`43.8%` Top-10 overlap; `RBO@25 = 40.4`). Below `K = 10`, single-critic `#1` picks create high cross-sample variance; above `K = 50`, reliability drops again because tail placements (`#80–#100`) flatten toward top picks and dilute rank signal.
+  - **Exact Outlier Cutoff & Wide Plateau**: `K = 20` is the smallest integer where **zero** single-review songs (`list_count = 1`) enter the Top 100 (the highest lands at `#101`, whereas `K = 19` lets one in at `#100`), while preserving `13/100` rank-driven differences from naive flat list-counting. It also sits inside a wide local plateau where the Top-10 set is 100% invariant from `K = 19` to `K = 88` (and exact Top-10 order is unchanged from `K = 20` to `K = 33`).
+
+<img src="./images/conviction_p_sensitivity.svg" width="100%" alt="Conviction Mode P Sensitivity and Tradeoff">
+
+- **Conviction Steepness (`P = 0.55`)**:
+  - **Intensity vs. Reliability Tradeoff**: Unlike `K`, increasing `P` trades cross-sample reliability monotonically for curatorial intensity. For `P ≤ 0.40`, Conviction collapses onto Consensus (`0` new songs in the Top 50 at `P = 0.40`), defeating the purpose of a separate mode; for `P ≥ 0.80`, single-list `#1` outliers (cited by 1 publication, omitted by 27) breach the Top 25.
+  - **The Passion Elbow**: `P = 0.55` sits on the conservative side of the `0.50–0.70` elbow—lifting genuine multi-list `#1` passion picks (such as Cameron Winter's *Love Takes Miles*, *LV Sandals*, and Nourished by Time's *Max Potential*) into the Top 25 (`11` new songs in the Top 100) while keeping zero single-list songs out of the Top 25 and holding the first single-list `#1` right at the edge of the Top 50 (`#49`).
 
 ### Publications
 
