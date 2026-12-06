@@ -522,3 +522,84 @@ def test_consensus_boost_normalized_inside_compute_without_app_data(page: Page, 
     )
     assert abs(max_boost_pct - 10.0) < 0.01
 
+
+def test_site_zeroed_sources_and_filters_exercise_branches(page: Page, server_url, test_data):
+    """Site E2E: zeroed source weights + rank_cutoff + min_sources exercise filtered entries and Consensus Boost."""
+    # Mute 4 sources on RAYE ("WHERE IS MY HUSBAND!"), set rank_cutoff=25 (filters NME #42 on "Townies"),
+    # require min_sources=3 (excludes 1-2 source songs), and set consensus_boost=0.10 (10%)
+    page.goto(
+        f"{server_url}/?w_buzzfeed=0&w_independent=0&w_billboard_staff=0&w_guardian=0"
+        "&rank_cutoff=25&min_sources=3&consensus_boost=0.1&n=100"
+    )
+    page.wait_for_timeout(300)
+
+    # Single-source song ("Anniversary") is excluded by min_sources=3
+    expect(page.locator(".song-card", has_text="Anniversary")).to_have_count(0)
+
+    # Open Ranking Details on "Townies" (6 active sources; NME #42 filtered by rank_cutoff=25 -> 5 qualifying = max on page -> 10.00% boost)
+    townies_card = page.locator(".song-card", has_text="Townies")
+    expect(townies_card).to_be_visible()
+    townies_card.locator("header a[aria-label='View ranking details']").click()
+
+    modal = page.locator("#modal-stats")
+    expect(modal).to_be_visible()
+    expect(modal.locator('tr:has-text("List Count") kbd')).to_have_text("5")
+    expect(modal.locator('tr:has-text("Consensus Boost") kbd')).to_have_text("10.00%")
+    expect(
+        modal.locator('section:has-text("Source Contributions") tr:has-text("NME") kbd')
+    ).to_have_text("+0.00")
+    modal.locator(".close-modal").first.click()
+
+    # Open Ranking Details on "WHERE IS MY HUSBAND!" (4 muted + 2 > rank_cutoff=25 -> 4 qualifying -> 10% * ln(4)/ln(5) = 8.61%)
+    raye_card = page.locator(".song-card", has_text="WHERE IS MY HUSBAND!")
+    expect(raye_card).to_be_visible()
+    raye_card.locator("header a[aria-label='View ranking details']").click()
+    expect(modal).to_be_visible()
+    expect(
+        modal.locator('section:has-text("Source Contributions") tr:has-text("Buzzfeed") kbd')
+    ).to_have_text("+0.00")
+    expect(modal.locator('tr:has-text("List Count") kbd')).to_have_text("4")
+    expect(modal.locator('tr:has-text("Consensus Boost") kbd')).to_have_text("8.61%")
+    modal.locator(".close-modal").first.click()
+
+    # Mute all sources except FADER so maxListCount === 1 (lnMaxListCount === 0) and verify 0.00% Consensus Boost (no NaN)
+    mute_all_but_fader = "&".join(
+        f"w_{re.sub(r'[^a-z0-9]', '_', k.lower())}=0"
+        for k in test_data["config"]["sources"].keys()
+        if k != "FADER"
+    )
+    page.goto(f"{server_url}/?{mute_all_but_fader}&consensus_boost=0.1")
+    page.wait_for_timeout(300)
+    expect(page.locator(".song-card").first).to_be_visible()
+    page.locator(".song-card").first.locator("header a[aria-label='View ranking details']").click()
+    expect(modal).to_be_visible()
+    expect(modal.locator('tr:has-text("List Count") kbd')).to_have_text("1")
+    expect(modal.locator('tr:has-text("Consensus Boost") kbd')).to_have_text("0.00%")
+
+
+def test_site_zeroed_sources_and_filters_no_eligible_songs(page: Page, server_url, test_data):
+    """Site E2E: combining zero-weight sources, min_sources, and rank_cutoff resulting in 0 eligible songs."""
+    # Mute Stereogum (removes Townies #1) and Rolling Stone; require min_sources=6 and rank_cutoff=2.
+    # Only RAYE (10 sources, best rank #3) and Townies (5 active sources after muting Stereogum) are near the threshold,
+    # so 0 songs qualify.
+    page.goto(
+        f"{server_url}/?w_stereogum=0&w_rolling_stone=0&min_sources=6&rank_cutoff=2"
+    )
+    page.wait_for_timeout(300)
+
+    expect(page.locator(".song-card")).to_have_count(0)
+    empty_state = page.locator(".empty-filter-state")
+    expect(empty_state).to_be_visible()
+    expect(empty_state).to_contain_text("No songs match your filters")
+    expect(empty_state).to_contain_text("Minimum Source Count: 6")
+    expect(empty_state).to_contain_text("Rank Cutoff: 2")
+    expect(empty_state).to_contain_text("Disabled Sources: 2")
+
+    # Clicking "Adjust Filters" opens Tune modal showing 0 of N songs included
+    empty_state.locator("button", has_text="Adjust Filters").click()
+    expect(page.locator("#modal-tune")).to_be_visible()
+    expect(page.locator("#eligible-songs-counter")).to_have_text(
+        f"Including 0 of {len(test_data['songs'])} songs"
+    )
+
+

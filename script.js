@@ -231,21 +231,16 @@ const RankingEngine = {
     const rankCutoff = config.ranking.rank_cutoff;
     const minSources = config.ranking.min_sources;
 
-    const eligibleSongs = [];
-    let maxListCount = 0;
-
-    for (let i = 0; i < songs.length; i++) {
-      const song = songs[i];
+    const rankedSongs = songs.map((song) => {
       let totalScore = 0;
       let activeSourceCount = 0;
-      const ranks = [];
-      const clustersSeen = new Set();
-      const sourceDetails = [];
+      let ranks = [];
+      let clustersSeen = new Set();
+      let sourceDetails = [];
 
-      for (let j = 0; j < song.sources.length; j++) {
-        const srcEntry = song.sources[j];
+      song.sources.forEach((srcEntry) => {
         const srcCfg = config.sources[srcEntry.name];
-        if (!srcCfg) continue;
+        if (!srcCfg) return;
 
         const rank = srcEntry.uses_shadow_rank
           ? srcCfg.shadow_rank
@@ -260,7 +255,7 @@ const RankingEngine = {
             full_name: srcCfg.full_name || srcEntry.name,
             filtered: true,
           });
-          continue;
+          return;
         }
 
         activeSourceCount++;
@@ -274,7 +269,7 @@ const RankingEngine = {
             full_name: srcCfg.full_name || srcEntry.name,
             filtered: true,
           });
-          continue;
+          return;
         }
 
         ranks.push(rank);
@@ -293,30 +288,16 @@ const RankingEngine = {
           contribution,
           full_name: srcCfg.full_name || srcEntry.name,
         });
-      }
-
-      // Filter songs by min_sources (active non-zero-weight source count, independent of rank_cutoff)
-      // and exclude songs with 0 qualifying contributions (from zero-weight sources or rank_cutoff)
-      if (activeSourceCount < minSources || ranks.length === 0) {
-        continue;
-      }
-
-      if (ranks.length > maxListCount) {
-        maxListCount = ranks.length;
-      }
+      });
 
       let p_mul = 1.0;
       if (ranks.length > 1) {
-        let sum = 0;
-        for (let k = 0; k < ranks.length; k++) sum += ranks[k];
-        const mean = sum / ranks.length;
-        let sqDiffSum = 0;
-        for (let k = 0; k < ranks.length; k++) {
-          const diff = ranks[k] - mean;
-          sqDiffSum += diff * diff;
-        }
+        const mean = ranks.reduce((a, b) => a + b) / ranks.length;
         // Population Standard Deviation (like np.std)
-        const stdDev = Math.sqrt(sqDiffSum / ranks.length);
+        const stdDev = Math.sqrt(
+          ranks.map((x) => Math.pow(x - mean, 2)).reduce((a, b) => a + b) /
+            ranks.length,
+        );
         p_mul = 1 + config.ranking.provocation_boost * (stdDev / 100);
       }
 
@@ -325,16 +306,11 @@ const RankingEngine = {
           ? 1 + config.ranking.cluster_boost * (clustersSeen.size - 1)
           : 1.0;
 
-      let minRank = Infinity;
-      for (let k = 0; k < ranks.length; k++) {
-        if (ranks[k] < minRank) minRank = ranks[k];
-      }
+      const minRank = ranks.length > 0 ? Math.min(...ranks) : Infinity;
 
-      eligibleSongs.push({
+      return {
         ...song,
         finalScore: 0,
-        normalizedScore: 0,
-        rank: 0,
         sourceDetails: sourceDetails.sort(
           (a, b) => b.contribution - a.contribution,
         ),
@@ -347,69 +323,72 @@ const RankingEngine = {
           activeSourceCount,
           minRank,
         },
-      });
-    }
+      };
+    });
+
+    // Filter songs by min_sources (active non-zero-weight source count, independent of rank_cutoff)
+    // and exclude songs with 0 qualifying contributions (from zero-weight sources or rank_cutoff)
+    const eligibleSongs = rankedSongs.filter((song) => {
+      if (song.stats.activeSourceCount < minSources) {
+        return false;
+      }
+      if (song.stats.listCount === 0) {
+        return false;
+      }
+      return true;
+    });
 
     if (eligibleSongs.length === 0) {
       return [];
     }
 
+    const maxListCount = Math.max(
+      ...eligibleSongs.map((s) => s.stats.listCount),
+    );
     const lnMaxListCount = maxListCount > 1 ? Math.log(maxListCount) : 0;
-    const consensusBoost = config.ranking.consensus_boost;
-    let maxScore = 0;
 
-    for (let i = 0; i < eligibleSongs.length; i++) {
-      const s = eligibleSongs[i];
-      const listCount = s.stats.listCount;
+    eligibleSongs.forEach((song) => {
       const c_mul =
-        listCount > 0 && lnMaxListCount > 0
-          ? 1 + (consensusBoost * Math.log(listCount)) / lnMaxListCount
+        song.stats.listCount > 0 && lnMaxListCount > 0
+          ? 1 +
+            (config.ranking.consensus_boost * Math.log(song.stats.listCount)) /
+              lnMaxListCount
           : 1.0;
-      s.stats.c_mul = c_mul;
-      s.finalScore =
-        s.stats.totalScore * c_mul * s.stats.p_mul * s.stats.cl_mul;
-      if (s.finalScore > maxScore) {
-        maxScore = s.finalScore;
-      }
-    }
-
-    const normDivisor = maxScore || 1;
-    for (let i = 0; i < eligibleSongs.length; i++) {
-      eligibleSongs[i].normalizedScore =
-        eligibleSongs[i].finalScore / normDivisor;
-    }
-
-    eligibleSongs.sort((a, b) => {
-      // Tie-breaking order:
-      // 1. Normalized score (descending)
-      // 2. List count (descending - more sources is better)
-      // 3. Min rank (ascending - lower rank is better)
-      // 4. Song name (alphabetical)
-      // 5. Artist name (alphabetical)
-      const scoreA = Math.round(a.normalizedScore * 1e8);
-      const scoreB = Math.round(b.normalizedScore * 1e8);
-      if (scoreB !== scoreA) return scoreB - scoreA;
-
-      if (b.stats.listCount !== a.stats.listCount) {
-        return b.stats.listCount - a.stats.listCount;
-      }
-
-      const minRankA = Math.round(a.stats.minRank * 100);
-      const minRankB = Math.round(b.stats.minRank * 100);
-      if (minRankA !== minRankB) return minRankA - minRankB;
-
-      const nameCompare = a.name
-        .toLowerCase()
-        .localeCompare(b.name.toLowerCase());
-      if (nameCompare !== 0) return nameCompare;
-
-      return a.artist.toLowerCase().localeCompare(b.artist.toLowerCase());
+      song.stats.c_mul = c_mul;
+      song.finalScore =
+        song.stats.totalScore * c_mul * song.stats.p_mul * song.stats.cl_mul;
     });
 
-    for (let i = 0; i < eligibleSongs.length; i++) {
-      eligibleSongs[i].rank = i + 1;
-    }
-    return eligibleSongs;
+    const maxScore = Math.max(...eligibleSongs.map((s) => s.finalScore)) || 1;
+    return eligibleSongs
+      .map((s) => ({ ...s, normalizedScore: s.finalScore / maxScore }))
+      .sort((a, b) => {
+        // Tie-breaking order:
+        // 1. Normalized score (descending)
+        // 2. List count (descending - more sources is better)
+        // 3. Min rank (ascending - lower rank is better)
+        // 4. Song name (alphabetical)
+        // 5. Artist name (alphabetical)
+        const scoreA = Math.round(a.normalizedScore * 1e8);
+        const scoreB = Math.round(b.normalizedScore * 1e8);
+        if (scoreB !== scoreA) return scoreB - scoreA;
+
+        if (b.stats.listCount !== a.stats.listCount) {
+          return b.stats.listCount - a.stats.listCount;
+        }
+
+        const minRankA = Math.round(a.stats.minRank * 100);
+        const minRankB = Math.round(b.stats.minRank * 100);
+        if (minRankA !== minRankB) return minRankA - minRankB;
+
+        const nameCompare = a.name
+          .toLowerCase()
+          .localeCompare(b.name.toLowerCase());
+        if (nameCompare !== 0) return nameCompare;
+
+        return a.artist.toLowerCase().localeCompare(b.artist.toLowerCase());
+      })
+      .map((s, i) => ({ ...s, rank: i + 1 }));
   },
 };
 
