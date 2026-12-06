@@ -270,10 +270,12 @@ The project is built as a lightweight, static web application with no build step
 
 ### Shadow Ranks 👻
 
-Not all lists are ranked. For unranked lists, I assigned a **Shadow Rank** based on the list's length to ensure fair weighting. For example, [Variety's The Best Songs of 2025](https://variety.com/lists/best-songs-2025/) has 61 unranked songs so I used the midpoint
+Not all lists are ranked. For unranked lists, I assigned a **Shadow Rank** (a [midrank](https://en.wikipedia.org/wiki/Ranking#Fractional_ranking_(1_2.5_2.5_4))) at the midpoint of the list's length so that appearing on a selective unranked Top 10 counts for more than appearing on an unranked Top 60. For example, [Variety's The Best Songs of 2025](https://variety.com/lists/best-songs-2025/) has 61 unranked songs, giving a midpoint of:
 $$(1 + 61) / 2 = 31$$
 
-NPR produced two overlapping lists -- ["The 25 Best Songs of 2025"](https://www.npr.org/2025/12/09/nx-s1-5616663/the-25-best-songs-of-2025) and their full ["The 125 Best Songs of 2025"](https://www.npr.org/nx-s1-5619849). In order to make the shadow ranks more accurate and prevent double counting, I created two non-overlapping sources, one for the top 25 with shadow rank $(1 + 25) / 2 = 13$ and one for the bottom 100 with shadow rank $(26 + 125) / 2 = 75.5$.
+NPR produced two overlapping unranked lists -- ["The 25 Best Songs of 2025"](https://www.npr.org/2025/12/09/nx-s1-5616663/the-25-best-songs-of-2025) and their full ["The 125 Best Songs of 2025"](https://www.npr.org/nx-s1-5619849). To reflect those tiers accurately without double counting, I split them into two non-overlapping sources: one for the top 25 with shadow rank $(1 + 25) / 2 = 13$, and one for the remaining 100 with shadow rank $(26 + 125) / 2 = 75.5$.
+
+> **Mathematical note:** Because both rank-decay curves are convex (steep near `#1`, flatter in the tail), plugging in the midpoint rank yields slightly fewer points per song than averaging the scores across ranks $1 \dots N$ (by [Jensen's inequality](https://en.wikipedia.org/wiki/Jensen%27s_inequality)). In default Consensus mode (`K = 20`), this difference is small (~4%–6% on Top 10–25 lists). In Conviction mode (`P = 0.55`), it discounts unranked lists more noticeably (~20%–27%)—which fits the spirit of Conviction mode: publications that decline to name a `#1` pick naturally carry less "top-pick obsession" weight than ranked lists, though every shadow rank remains adjustable in the Tune menu.
 
 ### 🏷️ Category Decisions
 
