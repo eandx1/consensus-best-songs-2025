@@ -144,23 +144,23 @@ class TestGetDecayValue:
         assert math.isclose(result, expected, rel_tol=1e-9)
 
     def test_shadow_rank_gets_bonus_if_integer(self):
-        """Test that shadow ranks that are integers get bonuses."""
+        """Test that shadow ranks equal to 1.0, 2.0, or 3.0 get podium bonuses."""
         bonuses = {1: 0.1, 2: 0.075, 3: 0.025}
         k = 20
-        # Shadow rank of 3.0 should get rank 3 bonus
-        base_decay = (1 + k) / (3.0 + k)
-        expected = base_decay * (1 + 0.025)
-        result = get_decay_value(3.0, "consensus", k, 0.55, bonuses)
-        assert math.isclose(result, expected, rel_tol=1e-9)
+        for exact_rank, bonus in ((1.0, 0.1), (2.0, 0.075), (3.0, 0.025)):
+            base_decay = (1 + k) / (exact_rank + k)
+            expected = base_decay * (1 + bonus)
+            result = get_decay_value(exact_rank, "consensus", k, 0.55, bonuses)
+            assert math.isclose(result, expected, rel_tol=1e-9)
 
     def test_shadow_rank_fractional_no_bonus(self):
-        """Test that fractional shadow ranks don't get integer bonuses."""
+        """Test that fractional shadow ranks (including 1.1-3.9) don't get podium bonuses."""
         bonuses = {1: 0.1, 2: 0.075, 3: 0.025}
         k = 20
-        # Shadow rank of 13.0 (floor = 13) should not get any bonus
-        expected = (1 + k) / (13.0 + k)
-        result = get_decay_value(13.0, "consensus", k, 0.55, bonuses)
-        assert math.isclose(result, expected, rel_tol=1e-9)
+        for fractional_rank in (1.1, 1.9, 2.1, 2.5, 3.1, 3.9, 13.0):
+            expected = (1 + k) / (fractional_rank + k)
+            result = get_decay_value(fractional_rank, "consensus", k, 0.55, bonuses)
+            assert math.isclose(result, expected, rel_tol=1e-9)
 
 
 # =============================================================================

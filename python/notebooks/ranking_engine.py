@@ -29,10 +29,13 @@ def get_decay_value(rank, mode, k_value: float, p_exponent: float, top_bonuses: 
         # 1 / (rank ^ P)
         val = 1.0 / (rank**p_exponent)
 
-    # Apply conviction bonuses for integer ranks 1, 2, or 3
-    int_rank = int(math.floor(rank))
-    if int_rank in top_bonuses:
-        val *= 1.0 + top_bonuses[int_rank]
+    # Apply podium bonuses only for exact ranks 1.0, 2.0, or 3.0
+    for podium_rank in (1, 2, 3):
+        if podium_rank in top_bonuses and math.isclose(
+            rank, float(podium_rank), rel_tol=0.0, abs_tol=1e-9
+        ):
+            val *= 1.0 + top_bonuses[podium_rank]
+            break
     return val
 
 

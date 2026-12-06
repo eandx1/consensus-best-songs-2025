@@ -432,3 +432,57 @@ def test_all_zero_weights_shows_empty_state(page: Page, server_url, test_data):
     expect(empty_state).to_be_visible()
     expect(empty_state).to_contain_text("No songs match your filters")
     expect(empty_state).to_contain_text("Disabled Sources:")
+
+
+def test_fractional_shadow_ranks_do_not_get_podium_bonuses(page: Page, server_url):
+    """Fractional shadow ranks (1.1-3.9) do not receive podium bonuses, while exact 1.0/2.0/3.0 do."""
+    # "Townies" appears on NPR Top 25 (unranked, weight=1.0). With K=20 and rank3_bonus=1.2:
+    # At shadow rank 3.9, contribution should be (1 + 20) / (3.9 + 20) = 0.8787 -> "+0.88"
+    # (whereas Math.floor(3.9) === 3 would have given 0.8787 * 1.2 = 1.0544 -> "+1.05")
+    page.goto(f"{server_url}/?npr_top_25=3.9&rank3_bonus=1.2&n=100")
+    page.wait_for_timeout(300)
+
+    townies_card = page.locator(".song-card", has_text="Townies")
+    expect(townies_card).to_be_visible()
+    townies_card.locator("header a[aria-label='View ranking details']").click()
+
+    modal = page.locator("#modal-stats")
+    expect(modal).to_be_visible()
+    npr_kbd = modal.locator(
+        'section:has-text("Source Contributions") tr:has-text("NPR Top 25") kbd'
+    )
+    expect(npr_kbd).to_have_text("+0.88")
+
+    # Verify exact float behavior across 1.1-3.9 vs 1.0/2.0/3.0 via RankingEngine
+    decay_checks = page.evaluate(
+        """() => {
+            const cfg = { decay_mode: 'consensus', k_value: 20, p_exponent: 0.55, rank1_bonus: 1.2, rank2_bonus: 1.15, rank3_bonus: 1.1 };
+            return {
+                r1_exact: window.RankingEngine.getDecayValue(1.0, cfg),
+                r1_frac: window.RankingEngine.getDecayValue(1.1, cfg),
+                r2_exact: window.RankingEngine.getDecayValue(2.0, cfg),
+                r2_frac: window.RankingEngine.getDecayValue(2.5, cfg),
+                r3_exact: window.RankingEngine.getDecayValue(3.0, cfg),
+                r3_frac: window.RankingEngine.getDecayValue(3.9, cfg),
+            };
+        }"""
+    )
+    assert abs(decay_checks["r1_exact"] - (21 / 21) * 1.2) < 1e-9
+    assert abs(decay_checks["r1_frac"] - (21 / 21.1)) < 1e-9
+    assert abs(decay_checks["r2_exact"] - (21 / 22) * 1.15) < 1e-9
+    assert abs(decay_checks["r2_frac"] - (21 / 22.5)) < 1e-9
+    assert abs(decay_checks["r3_exact"] - (21 / 23) * 1.1) < 1e-9
+    assert abs(decay_checks["r3_frac"] - (21 / 23.9)) < 1e-9
+
+    # At exact shadow rank 3.0, UI contribution should receive rank3_bonus: (21 / 23) * 1.2 = 1.0957 -> "+1.10"
+    page.goto(f"{server_url}/?npr_top_25=3.0&rank3_bonus=1.2&n=100")
+    page.wait_for_timeout(300)
+
+    townies_card = page.locator(".song-card", has_text="Townies")
+    townies_card.locator("header a[aria-label='View ranking details']").click()
+    expect(modal).to_be_visible()
+    npr_kbd_exact = modal.locator(
+        'section:has-text("Source Contributions") tr:has-text("NPR Top 25") kbd'
+    )
+    expect(npr_kbd_exact).to_have_text("+1.10")
+

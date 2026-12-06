@@ -26,6 +26,7 @@ from ranking_engine import (
     TOP_BONUSES_CONSENSUS,
     TOP_BONUSES_CONVICTION,
     compute_rankings_with_configs,
+    get_decay_value,
 )
 
 from ranking_helpers import build_dataframe, build_python_sources_config, build_source_name_mapping
@@ -93,14 +94,7 @@ def _calculate_source_contributions(row, sources, mode, top_bonuses):
         if pd.notna(row[rank_col]):
             rank = float(row[rank_col])
 
-            if mode == "consensus":
-                decay_val = (1 + K_VALUE) / (rank + K_VALUE)
-            else:
-                decay_val = 1.0 / (rank**P_EXPONENT)
-
-            int_rank = int(rank)
-            if int_rank in top_bonuses:
-                decay_val *= 1.0 + top_bonuses[int_rank]
+            decay_val = get_decay_value(rank, mode, K_VALUE, P_EXPONENT, top_bonuses)
 
             contribution = decay_val * src_config["weight"]
             contributions.append({
