@@ -290,13 +290,6 @@ const RankingEngine = {
         });
       });
 
-      const c_mul =
-        ranks.length > 0 && APP_DATA.lnMaxListCount > 0
-          ? 1 +
-            (config.ranking.consensus_boost * Math.log(ranks.length)) /
-              APP_DATA.lnMaxListCount
-          : 1.0;
-
       let p_mul = 1.0;
       if (ranks.length > 1) {
         const mean = ranks.reduce((a, b) => a + b) / ranks.length;
@@ -313,18 +306,17 @@ const RankingEngine = {
           ? 1 + config.ranking.cluster_boost * (clustersSeen.size - 1)
           : 1.0;
 
-      const finalScore = totalScore * c_mul * p_mul * cl_mul;
       const minRank = ranks.length > 0 ? Math.min(...ranks) : Infinity;
 
       return {
         ...song,
-        finalScore,
+        finalScore: 0,
         sourceDetails: sourceDetails.sort(
           (a, b) => b.contribution - a.contribution,
         ),
         stats: {
           totalScore,
-          c_mul,
+          c_mul: 1.0,
           p_mul,
           cl_mul,
           listCount: ranks.length,
@@ -349,6 +341,23 @@ const RankingEngine = {
     if (eligibleSongs.length === 0) {
       return [];
     }
+
+    const maxListCount = Math.max(
+      ...eligibleSongs.map((s) => s.stats.listCount),
+    );
+    const lnMaxListCount = maxListCount > 1 ? Math.log(maxListCount) : 0;
+
+    eligibleSongs.forEach((song) => {
+      const c_mul =
+        song.stats.listCount > 0 && lnMaxListCount > 0
+          ? 1 +
+            (config.ranking.consensus_boost * Math.log(song.stats.listCount)) /
+              lnMaxListCount
+          : 1.0;
+      song.stats.c_mul = c_mul;
+      song.finalScore =
+        song.stats.totalScore * c_mul * song.stats.p_mul * song.stats.cl_mul;
+    });
 
     const maxScore = Math.max(...eligibleSongs.map((s) => s.finalScore)) || 1;
     return eligibleSongs
@@ -656,11 +665,6 @@ async function init() {
     );
     return;
   }
-
-  const maxListCount = Math.max(
-    ...APP_DATA.songs.map((s) => s.list_count || 0),
-  );
-  APP_DATA.lnMaxListCount = maxListCount > 1 ? Math.log(maxListCount) : 0;
 
   STATE.config = syncStateFromURL(APP_DATA.config);
   render();
