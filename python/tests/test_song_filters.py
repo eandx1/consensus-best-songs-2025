@@ -545,6 +545,12 @@ def test_site_zeroed_sources_and_filters_exercise_branches(page: Page, server_ur
     expect(modal).to_be_visible()
     expect(modal.locator('tr:has-text("List Count") kbd')).to_have_text("5")
     expect(modal.locator('tr:has-text("Consensus Boost") kbd')).to_have_text("10.00%")
+    raw_score = float(modal.locator('tr:has-text("Raw Score") kbd').inner_text())
+    base_score = float(modal.locator('tr:has-text("Base Score") kbd').inner_text())
+    prov_pct = float(modal.locator('tr:has-text("Provocation Boost") kbd').inner_text().rstrip("%"))
+    cl_pct = float(modal.locator('tr:has-text("Cluster Boost") kbd').inner_text().rstrip("%"))
+    expected_raw = base_score * 1.10 * (1 + prov_pct / 100) * (1 + cl_pct / 100)
+    assert abs(raw_score - expected_raw) < 0.001
     expect(
         modal.locator('section:has-text("Source Contributions") tr:has-text("NME") kbd')
     ).to_have_text("+0.00")
@@ -601,5 +607,25 @@ def test_site_zeroed_sources_and_filters_no_eligible_songs(page: Page, server_ur
     expect(page.locator("#eligible-songs-counter")).to_have_text(
         f"Including 0 of {len(test_data['songs'])} songs"
     )
+
+
+def test_min_sources_excluded_songs_do_not_inflate_max_list_count(page: Page, server_url):
+    """Songs excluded by min_sources do not inflate maxListCount for eligibleSongs under rank_cutoff."""
+    # Townies has 3 ranks <= 10 (#1, #7, #9) but only 6 total sources (excluded by min_sources=8).
+    # WHERE IS MY HUSBAND! has 10 total sources (eligible) with 2 ranks <= 10 (#3, 5.5),
+    # so maxListCount over eligibleSongs is 2 -> full 10.00% Consensus Boost (not 10% * ln(2)/ln(3) = 6.31%).
+    page.goto(f"{server_url}/?min_sources=8&rank_cutoff=10&consensus_boost=0.1")
+    page.wait_for_timeout(300)
+
+    expect(page.locator(".song-card", has_text="Townies")).to_have_count(0)
+    raye_card = page.locator(".song-card", has_text="WHERE IS MY HUSBAND!")
+    expect(raye_card).to_be_visible()
+    raye_card.locator("header a[aria-label='View ranking details']").click()
+
+    modal = page.locator("#modal-stats")
+    expect(modal).to_be_visible()
+    expect(modal.locator('tr:has-text("List Count") kbd')).to_have_text("2")
+    expect(modal.locator('tr:has-text("Consensus Boost") kbd')).to_have_text("10.00%")
+
 
 
