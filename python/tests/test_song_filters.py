@@ -467,3 +467,58 @@ def test_song_excluded_when_all_contributions_filtered(page: Page, server_url):
     # The song should be excluded (0 qualifying contributions)
     gibbs_card = page.locator(".song-card", has_text="Anniversary")
     expect(gibbs_card).to_have_count(0)
+
+
+def test_consensus_boost_normalized_inside_compute_without_app_data(page: Page, server_url):
+    """RankingEngine.compute computes lnMaxListCount from active qualifying lists without APP_DATA."""
+    # Under rank_cutoff=5 and consensus_boost=0.10 (10%), the song with the most qualifying
+    # ranks <= 5 should still receive the full 10.00% Consensus Boost.
+    page.goto(f"{server_url}/?rank_cutoff=5&consensus_boost=0.1&n=100")
+    page.wait_for_timeout(300)
+
+    result = page.evaluate(
+        """() => {
+            const customSongs = [
+                { id: '1', name: 'A', artist: 'X', sources: [{ name: 'S1', rank: 1 }, { name: 'S2', rank: 2 }, { name: 'S3', rank: 3 }] },
+                { id: '2', name: 'B', artist: 'Y', sources: [{ name: 'S1', rank: 2 }] }
+            ];
+            const customCfg = {
+                ranking: {
+                    decay_mode: 'consensus', k_value: 20, p_exponent: 0.55,
+                    consensus_boost: 0.15, provocation_boost: 0, cluster_boost: 0, cluster_threshold: 25,
+                    rank1_bonus: 1, rank2_bonus: 1, rank3_bonus: 1, min_sources: 1, rank_cutoff: 0
+                },
+                sources: {
+                    S1: { weight: 1, cluster: 'C1', type: 'ranked' },
+                    S2: { weight: 1, cluster: 'C1', type: 'ranked' },
+                    S3: { weight: 1, cluster: 'C1', type: 'ranked' }
+                }
+            };
+            const computed = window.RankingEngine.compute(customSongs, customCfg);
+            return {
+                hasGlobalCache: 'lnMaxListCount' in (window.APP_DATA || {}),
+                songACMul: computed.find(s => s.id === '1').stats.c_mul,
+                songBCMul: computed.find(s => s.id === '2').stats.c_mul,
+            };
+        }"""
+    )
+    assert result["hasGlobalCache"] is False
+    assert abs(result["songACMul"] - 1.15) < 1e-9
+    assert abs(result["songBCMul"] - 1.0) < 1e-9
+
+    # Also verify on the live filtered page (?rank_cutoff=5&consensus_boost=0.1) that the song
+    # with the highest active listCount achieves the full 10.00% Consensus Boost in the UI
+    max_boost_pct = page.evaluate(
+        """() => {
+            const modal = document.getElementById('modal-stats');
+            return Math.max(...Array.from(document.querySelectorAll('.song-card')).map((_, idx) => {
+                if (modal.open) modal.close();
+                window.showStats(idx);
+                const text = modal.querySelector('tr:nth-child(5) kbd').textContent;
+                modal.close();
+                return parseFloat(text);
+            }));
+        }"""
+    )
+    assert abs(max_boost_pct - 10.0) < 0.01
+
