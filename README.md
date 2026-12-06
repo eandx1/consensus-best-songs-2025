@@ -8,8 +8,8 @@
 
 - [About](#about)
 - [Analysis](#analysis)
-- [🏗️ Project Structure](#-project-structure)
-- [🛠️ Technical Choices](#-technical-choices)
+- [🏗️ Project Structure](#project-structure)
+- [🛠️ Technical Choices](#technical-choices)
 - [Development Quirks](#development-quirks)
 - [AI Development Journey](#ai-development-journey)
 - [🤖 Claude Code Setup](#-claude-code-setup)
@@ -242,6 +242,7 @@ Looking at overlap of both songs and artists by publication:
 
 <img src="./images/category_crossover_sankey.svg" width="70%" alt="Contributions to the top 10 from the different categories">
 
+<a id="project-structure"></a>
 ## 🏗️ Project Structure
 
 The project is built as a lightweight, static web application with no build steps or complex frameworks.
@@ -253,6 +254,7 @@ The project is built as a lightweight, static web application with no build step
   - Source definitions (weights, URLs, categories)
   - Song data (artists, titles, media IDs, and source citations)
 
+<a id="technical-choices"></a>
 ## 🛠️ Technical Choices
 
 - **Static Data**: Chosen for simplicity and ease of hosting. The entire application runs in the browser in plain JavaScript with no backend or build steps
