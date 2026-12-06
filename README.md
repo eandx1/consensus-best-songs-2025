@@ -330,6 +330,30 @@ Ultimately I made a first pass with Haiku and then fell back to Sonnet for cases
 
 More recently, I've gone back to Claude Code and doing the planning mode -> execute plan -> review routine. Doing this with Opus feels very solid but costly.
 
+### Gemini Carbon Findings
+
+Later on, I asked Gemini Carbon to audit the ranking math, notebook analyses, and JavaScript implementation. Reassuringly, conservative defaults (`0%` Provocation Boost, `3%` Consensus and Cluster Boosts) and the steep citation drop-off meant the default Top 25 was rock-solid (`25/25` overlap when simulated against an idealized engine). Still, the audit turned up great findings across the analysis, documentation, and tuning edge cases:
+
+#### Mathematical & Analysis Takeaways
+
+- **Circular "Peak Stability" Plot → Split-Half Calibration ([#112](https://github.com/eandx1/consensus-best-songs-2025/pull/112))**: My original stability script in the notebook compared Top-10 overlap across `K` and `P` against the production settings (`K = 20` and `P = 0.55`) themselves—which tautologically peaked at `100%` right at those defaults and made `P = 0.55` look like a discovered "peak of the stability curve." Replacing that with a non-circular 300-trial **split-half reliability** test (randomly splitting the 28 publications into disjoint halves of 14) vindicated both defaults for much better reasons: `K = 20` genuinely sits on an inverted-U out-of-sample reliability peak *and* is the exact integer cutoff excluding single-list songs from the Top 100, while `P = 0.55` sits at the "elbow" trading off passion picks against single-critic takeover rather than a stability peak.
+- **Shadow Ranks & Jensen's Inequality — Math vs. Product Context ([#113](https://github.com/eandx1/consensus-best-songs-2025/pull/113))**: In a classic callback to *"Context changes are hard"* above, the fresh audit initially flagged midpoint Shadow Ranks (`(1 + N) / 2`) as underpaying unranked lists on convex decay curves (`score(midpoint) < average(scores)` by Jensen's inequality: ~4%–6% in Consensus mode, ~20%–27% in Conviction mode). Walking through the full product context flipped the conclusion: a single representative rank works cleanly across `Rank Cutoff`, `Cluster Threshold`, and user-tunable `👻` sliders—and in Conviction mode, publications that decline to stake a `#1` pick *should* carry less `#1`-obsession weight than ranked lists. We kept the design and documented the nuance.
+- **Provocation Boost (`stdDev(ranks) / 100`) & Right-Censoring**: Measuring critic polarization via the standard deviation of *observed* ranks has three subtle side effects on variable-length Top-$N$ lists:
+  1. *Right-censoring paradox*: A song ranked `#1` by two publications and omitted completely by the other 26 has `stdDev = 0` (`0%` boost), whereas if a third publication also likes it enough to include it at `#95`, `stdDev` jumps to `44.3`.
+  2. *List-length asymmetry*: Because Consequence (`200` songs) is the only list extending past `#100`, all 10 of the highest-`stdDev` songs in `data.json` are tracks sitting in Consequence's `#138–#200` tail—including lukewarm pairs like `ELLE #24.5` + `Consequence #200` (*Dracula*, `stdDev = 87.8`).
+  3. *Unranked tiers as variance*: Shadow ranks like `NPR Top 125` (`75.5`) register as rank disagreement even though that list is unranked. *(Disabled at `0%` by default; likely to be dropped or replaced with score-space dispersion in future editions.)*
+- **Boundary Degeneration of `K` and `P` at `0`**: Allowing `k_value = 0` turns Consensus mode $(1 + 0) / (r + 0) = 1/r$ into a pure Zipf curve *steeper* than default Conviction mode ($1/r^{0.55}$), while allowing `p_exponent = 0.0` turns Conviction mode $1/r^0 = 1$ into flat unweighted citation counting where `#200` equals `#4`—inverting the philosophies of the two modes at their minimum slider bounds.
+
+#### GitHub Issues Surfaced
+
+- **[#104](https://github.com/eandx1/consensus-best-songs-2025/issues/104)** *(Fixed in [#111](https://github.com/eandx1/consensus-best-songs-2025/pull/111))*: Setting a source's weight to `0.00` zeroed its direct points, but muted sources still fed into Consensus Boost, Provocation Boost, Cluster Boost, tie-breaking, and left `0.0000`-score single-source songs in the list.
+- **[#105](https://github.com/eandx1/consensus-best-songs-2025/issues/105)**: Fractional shadow ranks (`1.1–3.9`) trigger full `#1/#2/#3` podium bonuses via `Math.floor(rank)`, creating a sudden cliff between `3.9` and `4.0`.
+- **[#106](https://github.com/eandx1/consensus-best-songs-2025/issues/106)**: Independent `Rank 1/2/3 Bonus` sliders allow `#2` or `#3` placements to outscore a `#1` placement from the same publication when `Rank 1 Bonus` is set lower than `Rank 2/3 Bonus`.
+- **[#107](https://github.com/eandx1/consensus-best-songs-2025/issues/107)**: Dynamic helper text under the `K` and `P` sliders (and `AGENTS.md`) shows base decay ratios without noting that `Rank 1 Bonus` (`+10%` by default) increases `#1`'s effective weight.
+- **[#108](https://github.com/eandx1/consensus-best-songs-2025/issues/108)**: `cluster_threshold` allows `min: 0`, acting as a hidden duplicate off-switch for Cluster Boost while conflicting with `rank_cutoff = 0` meaning `"Any"`.
+- **[#109](https://github.com/eandx1/consensus-best-songs-2025/issues/109)**: `lnMaxListCount` is cached once at startup in `init()` from unfiltered list counts (predating `rank_cutoff`) rather than computed inside `RankingEngine.compute()`.
+- **[#110](https://github.com/eandx1/consensus-best-songs-2025/issues/110)**: Sources excluded by `rank_cutoff` are marked `filtered: true` in `RankingEngine.compute()`, but `showStats()` doesn't use that flag yet to distinguish cut-off `+0.00` rows in the Ranking Details modal.
+
 ## 🤖 Claude Code Setup
 
 If you're using [Claude Code](https://claude.ai/claude-code) for development, you can enable the Playwright MCP server to allow Claude to view, screenshot, and interact with the website during development.
