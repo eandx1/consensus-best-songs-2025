@@ -56,7 +56,7 @@ const CONFIG_BOUNDS = {
     consensus_boost: { min: 0, max: 0.2, step: 0.01 },
     provocation_boost: { min: 0, max: 0.2, step: 0.01 },
     cluster_boost: { min: 0, max: 0.2, step: 0.01 },
-    cluster_threshold: { min: 0, max: 100, step: 1 },
+    cluster_threshold: { min: 1, max: 100, step: 1 },
     rank1_bonus: { min: 1.0, max: 1.2, step: 0.005 },
     rank2_bonus: { min: 1.0, max: 1.2, step: 0.005 },
     rank3_bonus: { min: 1.0, max: 1.2, step: 0.005 },

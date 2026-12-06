@@ -627,10 +627,10 @@ class TestRankingParameterBounds:
         assert 0.0 <= boost <= 0.20, f"cluster_boost out of range (0.0-0.20): {boost}"
 
     def test_cluster_threshold_in_range(self, data):
-        """cluster_threshold should be within CONFIG_BOUNDS (0-100)."""
+        """cluster_threshold should be within CONFIG_BOUNDS (1-100)."""
         threshold = data["config"]["ranking"].get("cluster_threshold")
         assert isinstance(threshold, (int, float)), f"cluster_threshold is not a number: {threshold}"
-        assert 0 <= threshold <= 100, f"cluster_threshold out of range (0-100): {threshold}"
+        assert 1 <= threshold <= 100, f"cluster_threshold out of range (1-100): {threshold}"
 
     def test_rank_bonuses_in_range(self, data):
         """Rank bonuses (rank1/2/3_bonus) should be multipliers (1.0-1.2)."""
