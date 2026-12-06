@@ -219,10 +219,10 @@ const RankingEngine = {
         ? (1 + config.k_value) / (rank + config.k_value)
         : 1.0 / Math.pow(rank, config.p_exponent);
 
-    const intRank = Math.floor(rank);
-    if (intRank === 1) val *= config.rank1_bonus;
-    else if (intRank === 2) val *= config.rank2_bonus;
-    else if (intRank === 3) val *= config.rank3_bonus;
+    const EPSILON = 1e-9;
+    if (Math.abs(rank - 1.0) < EPSILON) val *= config.rank1_bonus;
+    else if (Math.abs(rank - 2.0) < EPSILON) val *= config.rank2_bonus;
+    else if (Math.abs(rank - 3.0) < EPSILON) val *= config.rank3_bonus;
 
     return val;
   },
