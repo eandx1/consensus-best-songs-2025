@@ -92,3 +92,16 @@ def test_tune_modal_close_button(page: Page, server_url):
     # Modal should be closed
     expect(modal).not_to_be_visible()
 
+
+def test_cluster_threshold_min_bound(page: Page, server_url):
+    """cluster_threshold slider has min=1 and clamps URL ?cluster_threshold=0 to 1."""
+    page.goto(f"{server_url}/?cluster_threshold=0")
+    page.wait_for_timeout(300)
+    page.locator("#open-tune").click()
+
+    slider = page.locator("#setting-ranking-cluster_threshold")
+    expect(slider).to_have_attribute("min", "1")
+    expect(slider).to_have_attribute("max", "100")
+    expect(slider).to_have_value("1")
+
+

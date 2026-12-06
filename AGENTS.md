@@ -142,7 +142,7 @@ Modal header shows a sliders icon followed by "Tune Ranking". The icon is always
 - Consensus Boost, slider, percentage range from 0% to 20% in 1% increments, default from `data["config"]["ranking"]["consensus_boost"]`, url parameter `consensus_boost`
 - Provocation Boost, slider, percentage range from 0% to 20% in 1% increments, default from `data["config"]["ranking"]["provocation_boost"]`, url parameter `provocation_boost`
 - Cluster Boost, slider, percentage range from 0% to 20% in 1% increments, default from `data["config"]["ranking"]["cluster_boost"]`, url parameter `cluster_boost`
-- Cluster Threshold, slider, integer range 0 to 100 in 1 increments, default from `data["config"]["ranking"]["cluster_threshold"]`, url parameter `cluster_threshold`
+- Cluster Threshold, slider, integer range 1 to 100 in 1 increments, default from `data["config"]["ranking"]["cluster_threshold"]`, url parameter `cluster_threshold`
 - Rank 1 Bonus, slider, percentage range 0% to 20% in 0.5% increments, stored as multiplier (1.0-1.2), default from `data["config"]["ranking"]["rank1_bonus"]`, url parameter `rank1_bonus`
 - Rank 2 Bonus, slider, percentage range 0% to 20% in 0.5% increments, stored as multiplier (1.0-1.2), default from `data["config"]["ranking"]["rank2_bonus"]`, url parameter `rank2_bonus`
 - Rank 3 Bonus, slider, percentage range 0% to 20% in 0.5% increments, stored as multiplier (1.0-1.2), default from `data["config"]["ranking"]["rank3_bonus"]`, url parameter `rank3_bonus`
