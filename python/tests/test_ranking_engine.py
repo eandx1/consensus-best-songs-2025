@@ -1055,11 +1055,31 @@ class TestZeroWeightSources:
 
         raye_default = ranked_default[ranked_default["name"] == "WHERE IS MY HUSBAND!"].iloc[0]
         raye_muted = ranked_muted[ranked_muted["name"] == "WHERE IS MY HUSBAND!"].iloc[0]
+        townies_default = ranked_default[ranked_default["name"] == "Townies"].iloc[0]
+        townies_muted = ranked_muted[ranked_muted["name"] == "Townies"].iloc[0]
 
-        # RAYE has 10 total sources, 4 of which are Mainstream (including Buzzfeed#3)
+        # RAYE has 10 total sources, 4 of which are Mainstream (including Buzzfeed#3).
+        # Muting Mainstream drops RAYE to 6 active lists, tying Townies (6 lists) as max_list_count
+        # and eliminating RAYE's Consensus Boost lead over Townies.
         assert raye_default["list_count"] == 10
         assert raye_muted["list_count"] == 6
-        assert raye_muted["consensus_bonus"] < raye_default["consensus_bonus"]
+        assert raye_default["consensus_bonus"] > townies_default["consensus_bonus"]
+        assert math.isclose(
+            raye_muted["consensus_bonus"], townies_muted["consensus_bonus"], rel_tol=1e-9
+        )
+
+        # Muting a single source (Pitchfork) on "flash" (3 lists -> 2 lists while max stays 10)
+        # strictly reduces its Consensus Boost
+        pitchfork_muted_sources = {
+            k: ({**v, "weight": 0.0} if k == "Pitchfork" else dict(v))
+            for k, v in sources_config.items()
+        }
+        ranked_pf_muted = compute_rankings_with_configs(
+            songs_df, pitchfork_muted_sources, mode="consensus"
+        )
+        flash_default = ranked_default[ranked_default["name"] == "flash"].iloc[0]
+        flash_pf_muted = ranked_pf_muted[ranked_pf_muted["name"] == "flash"].iloc[0]
+        assert flash_pf_muted["consensus_bonus"] < flash_default["consensus_bonus"]
         # Mainstream cluster should no longer count toward diversity_bonus (3 qualifying clusters -> 2 clusters)
         assert math.isclose(raye_default["diversity_bonus"], 1.06, rel_tol=1e-9)
         assert math.isclose(raye_muted["diversity_bonus"], 1.03, rel_tol=1e-9)

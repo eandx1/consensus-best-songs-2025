@@ -146,8 +146,12 @@ def compute_rankings_with_configs(
 
     # Calculate max_list_count across all songs for consensus boost normalization
     # This ensures the consensus_boost slider percentage represents the maximum possible boost
-    rank_columns = [f"rank{config['suffix']}" for config in sources.values()]
-    list_counts = df[rank_columns].notna().sum(axis=1)
+    rank_columns = [
+        f"rank{config['suffix']}"
+        for config in sources.values()
+        if config["weight"] > 0
+    ]
+    list_counts = df[rank_columns].notna().sum(axis=1) if rank_columns else pd.Series(dtype=int)
     max_list_count = list_counts.max() if len(list_counts) > 0 else 1
     ln_max_list_count = np.log(max_list_count) if max_list_count > 1 else 0
 
