@@ -56,7 +56,7 @@ const CONFIG_BOUNDS = {
     consensus_boost: { min: 0, max: 0.2, step: 0.01 },
     provocation_boost: { min: 0, max: 0.2, step: 0.01 },
     cluster_boost: { min: 0, max: 0.2, step: 0.01 },
-    cluster_threshold: { min: 0, max: 100, step: 1 },
+    cluster_threshold: { min: 1, max: 100, step: 1 },
     rank1_bonus: { min: 1.0, max: 1.2, step: 0.005 },
     rank2_bonus: { min: 1.0, max: 1.2, step: 0.005 },
     rank3_bonus: { min: 1.0, max: 1.2, step: 0.005 },
@@ -219,10 +219,10 @@ const RankingEngine = {
         ? (1 + config.k_value) / (rank + config.k_value)
         : 1.0 / Math.pow(rank, config.p_exponent);
 
-    const intRank = Math.floor(rank);
-    if (intRank === 1) val *= config.rank1_bonus;
-    else if (intRank === 2) val *= config.rank2_bonus;
-    else if (intRank === 3) val *= config.rank3_bonus;
+    const EPSILON = 1e-9;
+    if (Math.abs(rank - 1.0) < EPSILON) val *= config.rank1_bonus;
+    else if (Math.abs(rank - 2.0) < EPSILON) val *= config.rank2_bonus;
+    else if (Math.abs(rank - 3.0) < EPSILON) val *= config.rank3_bonus;
 
     return val;
   },
@@ -233,6 +233,7 @@ const RankingEngine = {
 
     const rankedSongs = songs.map((song) => {
       let totalScore = 0;
+      let activeSourceCount = 0;
       let ranks = [];
       let clustersSeen = new Set();
       let sourceDetails = [];
@@ -244,6 +245,20 @@ const RankingEngine = {
         const rank = srcEntry.uses_shadow_rank
           ? srcCfg.shadow_rank
           : srcEntry.rank;
+
+        // Filter out disabled (zero-weight) sources completely
+        if (srcCfg.weight <= 0) {
+          sourceDetails.push({
+            name: srcEntry.name,
+            rank,
+            contribution: 0,
+            full_name: srcCfg.full_name || srcEntry.name,
+            filtered: true,
+          });
+          return;
+        }
+
+        activeSourceCount++;
 
         // Filter by rank_cutoff: if rank exceeds limit, mark as filtered
         if (rankCutoff > 0 && rank > rankCutoff) {
@@ -275,13 +290,6 @@ const RankingEngine = {
         });
       });
 
-      const c_mul =
-        ranks.length > 0 && APP_DATA.lnMaxListCount > 0
-          ? 1 +
-            (config.ranking.consensus_boost * Math.log(ranks.length)) /
-              APP_DATA.lnMaxListCount
-          : 1.0;
-
       let p_mul = 1.0;
       if (ranks.length > 1) {
         const mean = ranks.reduce((a, b) => a + b) / ranks.length;
@@ -298,36 +306,33 @@ const RankingEngine = {
           ? 1 + config.ranking.cluster_boost * (clustersSeen.size - 1)
           : 1.0;
 
-      const finalScore = totalScore * c_mul * p_mul * cl_mul;
       const minRank = ranks.length > 0 ? Math.min(...ranks) : Infinity;
 
       return {
         ...song,
-        finalScore,
+        finalScore: 0,
         sourceDetails: sourceDetails.sort(
           (a, b) => b.contribution - a.contribution,
         ),
         stats: {
           totalScore,
-          c_mul,
+          c_mul: 1.0,
           p_mul,
           cl_mul,
           listCount: ranks.length,
+          activeSourceCount,
           minRank,
         },
       };
     });
 
-    // Filter songs by min_sources (original list count) and exclude songs with
-    // no qualifying contributions (when rank_cutoff filters out all sources)
+    // Filter songs by min_sources (active non-zero-weight source count, independent of rank_cutoff)
+    // and exclude songs with 0 qualifying contributions (from zero-weight sources or rank_cutoff)
     const eligibleSongs = rankedSongs.filter((song) => {
-      // Apply min_sources filter using original list_count from data
-      // (how many lists the song appears on, independent of rank_cutoff)
-      if (song.list_count < minSources) {
+      if (song.stats.activeSourceCount < minSources) {
         return false;
       }
-      // Exclude songs with 0 qualifying contributions when rank_cutoff is active
-      if (rankCutoff > 0 && song.stats.listCount === 0) {
+      if (song.stats.listCount === 0) {
         return false;
       }
       return true;
@@ -336,6 +341,23 @@ const RankingEngine = {
     if (eligibleSongs.length === 0) {
       return [];
     }
+
+    const maxListCount = Math.max(
+      ...eligibleSongs.map((s) => s.stats.listCount),
+    );
+    const lnMaxListCount = maxListCount > 1 ? Math.log(maxListCount) : 0;
+
+    eligibleSongs.forEach((song) => {
+      const c_mul =
+        song.stats.listCount > 0 && lnMaxListCount > 0
+          ? 1 +
+            (config.ranking.consensus_boost * Math.log(song.stats.listCount)) /
+              lnMaxListCount
+          : 1.0;
+      song.stats.c_mul = c_mul;
+      song.finalScore =
+        song.stats.totalScore * c_mul * song.stats.p_mul * song.stats.cl_mul;
+    });
 
     const maxScore = Math.max(...eligibleSongs.map((s) => s.finalScore)) || 1;
     return eligibleSongs
@@ -644,11 +666,6 @@ async function init() {
     return;
   }
 
-  const maxListCount = Math.max(
-    ...APP_DATA.songs.map((s) => s.list_count || 0),
-  );
-  APP_DATA.lnMaxListCount = maxListCount > 1 ? Math.log(maxListCount) : 0;
-
   STATE.config = syncStateFromURL(APP_DATA.config);
   render();
 
@@ -929,6 +946,9 @@ function renderErrorState(title, message) {
 function renderEmptyFilterState() {
   const minSources = STATE.config.ranking.min_sources;
   const rankCutoff = STATE.config.ranking.rank_cutoff;
+  const disabledSources = Object.values(STATE.config.sources).filter(
+    (s) => s.weight <= 0,
+  ).length;
 
   let filterInfo = [];
   if (minSources > 1) {
@@ -936,6 +956,9 @@ function renderEmptyFilterState() {
   }
   if (rankCutoff > 0) {
     filterInfo.push(`Rank Cutoff: ${rankCutoff}`);
+  }
+  if (disabledSources > 0) {
+    filterInfo.push(`Disabled Sources: ${disabledSources}`);
   }
 
   const filterList = filterInfo.length > 0

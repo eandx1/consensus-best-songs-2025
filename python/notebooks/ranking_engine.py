@@ -29,10 +29,13 @@ def get_decay_value(rank, mode, k_value: float, p_exponent: float, top_bonuses: 
         # 1 / (rank ^ P)
         val = 1.0 / (rank**p_exponent)
 
-    # Apply conviction bonuses for integer ranks 1, 2, or 3
-    int_rank = int(math.floor(rank))
-    if int_rank in top_bonuses:
-        val *= 1.0 + top_bonuses[int_rank]
+    # Apply podium bonuses only for exact ranks 1.0, 2.0, or 3.0
+    for podium_rank in (1, 2, 3):
+        if podium_rank in top_bonuses and math.isclose(
+            rank, float(podium_rank), rel_tol=0.0, abs_tol=1e-9
+        ):
+            val *= 1.0 + top_bonuses[podium_rank]
+            break
     return val
 
 
@@ -55,6 +58,9 @@ def score_song(
     all_cluster_counts = Counter()
 
     for _, config in sources.items():
+        if config["weight"] <= 0:
+            continue
+
         rank_col = "rank" + config["suffix"]
         assert rank_col in row
 
@@ -140,8 +146,12 @@ def compute_rankings_with_configs(
 
     # Calculate max_list_count across all songs for consensus boost normalization
     # This ensures the consensus_boost slider percentage represents the maximum possible boost
-    rank_columns = [f"rank{config['suffix']}" for config in sources.values()]
-    list_counts = df[rank_columns].notna().sum(axis=1)
+    rank_columns = [
+        f"rank{config['suffix']}"
+        for config in sources.values()
+        if config["weight"] > 0
+    ]
+    list_counts = df[rank_columns].notna().sum(axis=1) if rank_columns else pd.Series(dtype=int)
     max_list_count = list_counts.max() if len(list_counts) > 0 else 1
     ln_max_list_count = np.log(max_list_count) if max_list_count > 1 else 0
 
@@ -174,6 +184,15 @@ def compute_rankings_with_configs(
     df["all_best_cluster"] = results[10]
     df["topn_clusters"] = results[11]
     df["all_clusters"] = results[12]
+
+    # Exclude songs with 0 active (positive-weight) sources
+    df = df[df["list_count"] > 0].copy()
+    if len(df) == 0:
+        df["score"] = pd.Series(dtype=float)
+        if "rank" in df.columns:
+            df.drop(columns=["rank"], inplace=True)
+        df.insert(0, "rank", pd.Series(dtype=int))
+        return df.reset_index(drop=True)
 
     # Normalize final score to 0.0 - 1.0
     df["score"] = df["raw_score"] / df["raw_score"].max()

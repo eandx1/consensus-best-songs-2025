@@ -144,23 +144,60 @@ class TestGetDecayValue:
         assert math.isclose(result, expected, rel_tol=1e-9)
 
     def test_shadow_rank_gets_bonus_if_integer(self):
-        """Test that shadow ranks that are integers get bonuses."""
+        """Test that shadow ranks equal to 1.0, 2.0, or 3.0 get podium bonuses."""
         bonuses = {1: 0.1, 2: 0.075, 3: 0.025}
         k = 20
-        # Shadow rank of 3.0 should get rank 3 bonus
-        base_decay = (1 + k) / (3.0 + k)
-        expected = base_decay * (1 + 0.025)
-        result = get_decay_value(3.0, "consensus", k, 0.55, bonuses)
-        assert math.isclose(result, expected, rel_tol=1e-9)
+        for exact_rank, bonus in ((1.0, 0.1), (2.0, 0.075), (3.0, 0.025)):
+            base_decay = (1 + k) / (exact_rank + k)
+            expected = base_decay * (1 + bonus)
+            result = get_decay_value(exact_rank, "consensus", k, 0.55, bonuses)
+            assert math.isclose(result, expected, rel_tol=1e-9)
 
     def test_shadow_rank_fractional_no_bonus(self):
-        """Test that fractional shadow ranks don't get integer bonuses."""
+        """Test that fractional shadow ranks (including 1.1-3.9) don't get podium bonuses."""
         bonuses = {1: 0.1, 2: 0.075, 3: 0.025}
         k = 20
-        # Shadow rank of 13.0 (floor = 13) should not get any bonus
-        expected = (1 + k) / (13.0 + k)
-        result = get_decay_value(13.0, "consensus", k, 0.55, bonuses)
-        assert math.isclose(result, expected, rel_tol=1e-9)
+        for fractional_rank in (1.1, 1.9, 2.1, 2.5, 3.1, 3.9, 13.0):
+            expected = (1 + k) / (fractional_rank + k)
+            result = get_decay_value(fractional_rank, "consensus", k, 0.55, bonuses)
+            assert math.isclose(result, expected, rel_tol=1e-9)
+
+    def test_conviction_mode_podium_bonuses_and_fractional_ranks(self):
+        """Test exact podium bonuses (1, 2, 3) and fractional non-bonuses in conviction mode."""
+        bonuses = {1: 0.25, 2: 0.15, 3: 0.075}
+        p = 0.55
+        for exact_rank, bonus in ((1, 0.25), (1.0, 0.25), (2, 0.15), (2.0, 0.15), (3, 0.075), (3.0, 0.075)):
+            expected = (1.0 / (exact_rank ** p)) * (1.0 + bonus)
+            result = get_decay_value(exact_rank, "conviction", 20, p, bonuses)
+            assert math.isclose(result, expected, rel_tol=1e-9)
+
+        for non_podium_rank in (1.1, 1.9, 2.5, 3.9, 4, 13.0):
+            expected = 1.0 / (non_podium_rank ** p)
+            result = get_decay_value(non_podium_rank, "conviction", 20, p, bonuses)
+            assert math.isclose(result, expected, rel_tol=1e-9)
+
+    def test_boundary_parameters_and_float_tolerance(self):
+        """Test k=0, p=0, partial bonus dicts, and near-integer float tolerance boundaries."""
+        # k_value = 0 reduces consensus decay to 1 / rank
+        assert math.isclose(get_decay_value(4, "consensus", 0, 0.55, {}), 0.25, rel_tol=1e-9)
+        # p_exponent = 0.0 yields flat 1.0 base decay before podium bonus
+        assert math.isclose(get_decay_value(10, "conviction", 20, 0.0, {}), 1.0, rel_tol=1e-9)
+        assert math.isclose(get_decay_value(2, "conviction", 20, 0.0, {2: 0.15}), 1.15, rel_tol=1e-9)
+        # Ranks just outside 1e-9 tolerance do not get podium bonuses; tiny IEEE-754 noise does
+        bonuses = {1: 0.1, 2: 0.075, 3: 0.025}
+        k = 20
+        for near_rank in (1.0 + 1e-6, 2.0 - 1e-6, 3.0 + 1e-6):
+            assert math.isclose(
+                get_decay_value(near_rank, "consensus", k, 0.55, bonuses),
+                (1 + k) / (near_rank + k),
+                rel_tol=1e-9,
+            )
+        noisy_rank3 = 0.1 + 0.2 + 2.7  # float arithmetic representation of 3.0
+        assert math.isclose(
+            get_decay_value(noisy_rank3, "consensus", k, 0.55, bonuses),
+            ((1 + k) / (3.0 + k)) * 1.025,
+            rel_tol=1e-9,
+        )
 
 
 # =============================================================================
@@ -978,3 +1015,84 @@ class TestTieBreaking:
         # All songs with sources should have a finite min_rank
         songs_with_sources = ranked_df[ranked_df["list_count"] > 0]
         assert all(songs_with_sources["min_rank"] < float("inf"))
+
+
+class TestZeroWeightSources:
+    """Tests that setting a source weight to 0 removes its influence completely."""
+
+    def test_zero_weight_excludes_single_source_songs(self, songs_df, sources_config):
+        """Songs appearing only on a 0-weight source are excluded."""
+        modified_sources = {k: dict(v) for k, v in sources_config.items()}
+        modified_sources["FADER"]["weight"] = 0.0
+
+        ranked_df = compute_rankings_with_configs(
+            songs_df, modified_sources, mode="consensus"
+        )
+
+        assert "It's Your Anniversary" not in ranked_df["name"].values
+        assert len(ranked_df) == len(songs_df) - 1
+        assert all(ranked_df["raw_score"] > 0)
+
+    def test_zero_weight_excluded_from_boosts_and_list_count(self, songs_df, sources_config):
+        """Zero-weight sources do not contribute to list_count, cluster boost, or min_rank."""
+        modified_sources = {k: dict(v) for k, v in sources_config.items()}
+        for src_name, cfg in modified_sources.items():
+            if cfg["cluster"] == "Mainstream":
+                cfg["weight"] = 0.0
+
+        ranked_default = compute_rankings_with_configs(
+            songs_df,
+            sources_config,
+            mode="consensus",
+            provocation_boost=0.1,
+        )
+        ranked_muted = compute_rankings_with_configs(
+            songs_df,
+            modified_sources,
+            mode="consensus",
+            provocation_boost=0.1,
+        )
+
+        raye_default = ranked_default[ranked_default["name"] == "WHERE IS MY HUSBAND!"].iloc[0]
+        raye_muted = ranked_muted[ranked_muted["name"] == "WHERE IS MY HUSBAND!"].iloc[0]
+        townies_default = ranked_default[ranked_default["name"] == "Townies"].iloc[0]
+        townies_muted = ranked_muted[ranked_muted["name"] == "Townies"].iloc[0]
+
+        # RAYE has 10 total sources, 4 of which are Mainstream (including Buzzfeed#3).
+        # Muting Mainstream drops RAYE to 6 active lists, tying Townies (6 lists) as max_list_count
+        # and eliminating RAYE's Consensus Boost lead over Townies.
+        assert raye_default["list_count"] == 10
+        assert raye_muted["list_count"] == 6
+        assert raye_default["consensus_bonus"] > townies_default["consensus_bonus"]
+        assert math.isclose(
+            raye_muted["consensus_bonus"], townies_muted["consensus_bonus"], rel_tol=1e-9
+        )
+
+        # Muting a single source (Pitchfork) on "flash" (3 lists -> 2 lists while max stays 10)
+        # strictly reduces its Consensus Boost
+        pitchfork_muted_sources = {
+            k: ({**v, "weight": 0.0} if k == "Pitchfork" else dict(v))
+            for k, v in sources_config.items()
+        }
+        ranked_pf_muted = compute_rankings_with_configs(
+            songs_df, pitchfork_muted_sources, mode="consensus"
+        )
+        flash_default = ranked_default[ranked_default["name"] == "flash"].iloc[0]
+        flash_pf_muted = ranked_pf_muted[ranked_pf_muted["name"] == "flash"].iloc[0]
+        assert flash_pf_muted["consensus_bonus"] < flash_default["consensus_bonus"]
+        # Mainstream cluster should no longer count toward diversity_bonus (3 qualifying clusters -> 2 clusters)
+        assert math.isclose(raye_default["diversity_bonus"], 1.06, rel_tol=1e-9)
+        assert math.isclose(raye_muted["diversity_bonus"], 1.03, rel_tol=1e-9)
+        # min_rank was Buzzfeed#3; without Mainstream it becomes NPR Top 25 (13.0)
+        assert raye_default["min_rank"] == 3
+        assert raye_muted["min_rank"] == 13.0
+
+    def test_all_zero_weights_returns_empty_dataframe(self, songs_df, sources_config):
+        """Setting every source weight to 0 returns an empty DataFrame cleanly."""
+        modified_sources = {k: {**v, "weight": 0.0} for k, v in sources_config.items()}
+        ranked_df = compute_rankings_with_configs(
+            songs_df, modified_sources, mode="consensus"
+        )
+        assert len(ranked_df) == 0
+        assert "rank" in ranked_df.columns
+        assert "score" in ranked_df.columns

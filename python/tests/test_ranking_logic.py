@@ -340,3 +340,149 @@ def test_conviction_mode_ranking_changes(page: Page, server_url):
         f"Expected max provocation boost > 0%, got {max_provocation_boost}%"
     print(f"✓ Max provocation boost found: {max_provocation_boost}%")
     print("✓ All conviction mode ranking changes verified")
+
+
+def test_zero_weight_excludes_single_source_songs(page: Page, server_url):
+    """Setting a source weight to 0 excludes songs cited only by that source."""
+    page.goto(f"{server_url}/?n=100")
+    page.wait_for_timeout(300)
+
+    initial_count = page.locator(".song-card").count()
+    expect(page.locator(".song-card", has_text="Anniversary")).to_have_count(1)
+
+    # Set FADER weight to 0 ("It's Your Anniversary" only appears on FADER)
+    page.goto(f"{server_url}/?w_fader=0&n=100")
+    page.wait_for_timeout(300)
+
+    expect(page.locator(".song-card", has_text="Anniversary")).to_have_count(0)
+    assert page.locator(".song-card").count() == initial_count - 1
+
+    # Tune modal counter should reflect reduced eligible song count
+    page.locator("#open-tune").click()
+    counter = page.locator("#eligible-songs-counter")
+    expect(counter).to_have_text(f"Including {initial_count - 1} of {initial_count} songs")
+
+
+def test_zero_weight_excluded_from_boosts_and_list_count(page: Page, server_url):
+    """Zero-weight sources do not count toward List Count, Cluster Boost, or min_sources."""
+    # Mute all Mainstream sources affecting RAYE ("WHERE IS MY HUSBAND!")
+    page.goto(
+        f"{server_url}/?w_buzzfeed=0&w_independent=0&w_billboard_staff=0&w_elle=0&w_variety=0&w_ap=0&w_ew=0&w_usa_today=0"
+    )
+    page.wait_for_timeout(300)
+
+    raye_card = page.locator(".song-card", has_text="WHERE IS MY HUSBAND!")
+    expect(raye_card).to_be_visible()
+    raye_card.locator("header a[aria-label='View ranking details']").click()
+
+    modal = page.locator("#modal-stats")
+    expect(modal).to_be_visible()
+
+    # RAYE had 10 lists with 3 clusters <= threshold 25 (6.00% cluster boost);
+    # without the 4 Mainstream lists it has 6 lists across 2 qualifying clusters (3.00% cluster boost)
+    list_count_text = modal.locator('tr:has-text("List Count") kbd').inner_text()
+    assert int(list_count_text) == 6
+
+    cluster_boost_text = modal.locator('tr:has-text("Cluster Boost") kbd').inner_text()
+    assert cluster_boost_text == "3.00%"
+
+    # Also verify min_sources counts only active (positive-weight) sources:
+    # "2hollis - flash" is on Dazed, Complex, Pitchfork (3 lists). Muting Pitchfork leaves 2 active lists.
+    page.goto(f"{server_url}/?w_pitchfork=0&min_sources=3&n=100")
+    page.wait_for_timeout(300)
+    expect(page.locator(".song-card", has_text="flash")).to_have_count(0)
+
+
+def test_zero_weight_shows_filtered_note_in_playlist_exports(page: Page, server_url):
+    """Playlist export modals show '(limited by your filters)' when 0-weight sources reduce song count."""
+    # Disable Consequence (removes 6 single-source songs in test_data: 35 -> 29 songs)
+    page.goto(f"{server_url}/?w_consequence=0")
+    page.wait_for_timeout(300)
+
+    # Check YouTube modal (default Top 50 > 29 available songs)
+    page.locator("#hamburger-btn").click()
+    page.locator("#open-youtube-menu").click()
+    youtube_modal = page.locator("#modal-youtube")
+    expect(youtube_modal).to_be_visible()
+    expect(youtube_modal.locator("text=(limited by your filters)")).to_be_visible()
+    youtube_modal.locator(".close-modal").first.click()
+
+    # Check Download modal (both default Top 100 and 'All' button)
+    page.locator("#hamburger-btn").click()
+    page.locator("#open-download-menu").click()
+    download_modal = page.locator("#modal-download")
+    expect(download_modal).to_be_visible()
+    expect(download_modal.locator("text=(limited by your filters)")).to_be_visible()
+
+    download_modal.locator("button[data-action='dl-count']:has-text('All')").click()
+    page.wait_for_timeout(200)
+    expect(download_modal.locator("text=(limited by your filters)")).to_be_visible()
+
+
+def test_all_zero_weights_shows_empty_state(page: Page, server_url, test_data):
+    """Zeroing all source weights triggers the empty filter state and modal warnings."""
+    zero_params = "&".join(
+        f"w_{re.sub(r'[^a-z0-9]', '_', k.lower())}=0"
+        for k in test_data["config"]["sources"].keys()
+    )
+    page.goto(f"{server_url}/?{zero_params}")
+    page.wait_for_timeout(300)
+
+    empty_state = page.locator(".empty-filter-state")
+    expect(empty_state).to_be_visible()
+    expect(empty_state).to_contain_text("No songs match your filters")
+    expect(empty_state).to_contain_text("Disabled Sources:")
+
+
+def test_fractional_shadow_ranks_do_not_get_podium_bonuses(page: Page, server_url):
+    """Fractional shadow ranks (1.1-3.9) do not receive podium bonuses, while exact 1.0/2.0/3.0 do."""
+    # "Townies" appears on NPR Top 25 (unranked, weight=1.0). With K=20 and rank3_bonus=1.2:
+    # At shadow rank 3.9, contribution should be (1 + 20) / (3.9 + 20) = 0.8787 -> "+0.88"
+    # (whereas Math.floor(3.9) === 3 would have given 0.8787 * 1.2 = 1.0544 -> "+1.05")
+    page.goto(f"{server_url}/?npr_top_25=3.9&rank3_bonus=1.2&n=100")
+    page.wait_for_timeout(300)
+
+    townies_card = page.locator(".song-card", has_text="Townies")
+    expect(townies_card).to_be_visible()
+    townies_card.locator("header a[aria-label='View ranking details']").click()
+
+    modal = page.locator("#modal-stats")
+    expect(modal).to_be_visible()
+    npr_kbd = modal.locator(
+        'section:has-text("Source Contributions") tr:has-text("NPR Top 25") kbd'
+    )
+    expect(npr_kbd).to_have_text("+0.88")
+
+    # Verify exact float behavior across 1.1-3.9 vs 1.0/2.0/3.0 via RankingEngine
+    decay_checks = page.evaluate(
+        """() => {
+            const cfg = { decay_mode: 'consensus', k_value: 20, p_exponent: 0.55, rank1_bonus: 1.2, rank2_bonus: 1.15, rank3_bonus: 1.1 };
+            return {
+                r1_exact: window.RankingEngine.getDecayValue(1.0, cfg),
+                r1_frac: window.RankingEngine.getDecayValue(1.1, cfg),
+                r2_exact: window.RankingEngine.getDecayValue(2.0, cfg),
+                r2_frac: window.RankingEngine.getDecayValue(2.5, cfg),
+                r3_exact: window.RankingEngine.getDecayValue(3.0, cfg),
+                r3_frac: window.RankingEngine.getDecayValue(3.9, cfg),
+            };
+        }"""
+    )
+    assert abs(decay_checks["r1_exact"] - (21 / 21) * 1.2) < 1e-9
+    assert abs(decay_checks["r1_frac"] - (21 / 21.1)) < 1e-9
+    assert abs(decay_checks["r2_exact"] - (21 / 22) * 1.15) < 1e-9
+    assert abs(decay_checks["r2_frac"] - (21 / 22.5)) < 1e-9
+    assert abs(decay_checks["r3_exact"] - (21 / 23) * 1.1) < 1e-9
+    assert abs(decay_checks["r3_frac"] - (21 / 23.9)) < 1e-9
+
+    # At exact shadow rank 3.0, UI contribution should receive rank3_bonus: (21 / 23) * 1.2 = 1.0957 -> "+1.10"
+    page.goto(f"{server_url}/?npr_top_25=3.0&rank3_bonus=1.2&n=100")
+    page.wait_for_timeout(300)
+
+    townies_card = page.locator(".song-card", has_text="Townies")
+    townies_card.locator("header a[aria-label='View ranking details']").click()
+    expect(modal).to_be_visible()
+    npr_kbd_exact = modal.locator(
+        'section:has-text("Source Contributions") tr:has-text("NPR Top 25") kbd'
+    )
+    expect(npr_kbd_exact).to_have_text("+1.10")
+
